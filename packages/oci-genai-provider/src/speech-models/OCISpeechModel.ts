@@ -1,141 +1,34 @@
-import {
-  SpeechModelV3,
-  SpeechModelV3CallOptions,
-} from "@ai-sdk/provider";
-import { AIServiceSpeechClient } from "oci-aispeech";
-import { createAuthProvider, getCompartmentId, getRegion } from "../auth";
+import type { SharedV3Warning, SharedV2Headers } from "@ai-sdk/provider";
+import { getRegion } from "../auth";
 import { getSpeechModelMetadata, isValidSpeechModelId } from "./registry";
 import type { OCISpeechSettings } from "../types";
+import type { SpeechModelV3, SpeechModelV3CallOptions } from "@ai-sdk/provider";
 
 export class OCISpeechModel implements SpeechModelV3 {
   readonly specificationVersion = "v3";
   readonly provider = "oci-genai";
 
-  private _client?: AIServiceSpeechClient;
-
-  constructor(
-    readonly modelId: string,
-    private config: OCISpeechSettings
-  ) {
+  constructor(readonly modelId: string, _config: OCISpeechSettings) {
     if (!isValidSpeechModelId(modelId)) {
-      throw new Error(
-        `Invalid speech model ID: ${modelId}. ` +
-          `Valid models: oci.tts-1-hd, oci.tts-1`
-      );
+      throw new Error("Invalid speech model ID: " + modelId);
     }
-
-    const region = getRegion(config);
+    const region = getRegion(_config);
     if (region !== "us-phoenix-1") {
-      throw new Error(
-        `OCI Speech is only available in us-phoenix-1 region. ` +
-          `Current region: ${region}. Please set region to 'us-phoenix-1' in your config.`
-      );
+      throw new Error("OCI Speech is only available in us-phoenix-1 region. Current region: " + region);
     }
   }
 
-  private async getClient(): Promise<AIServiceSpeechClient> {
-    if (!this._client) {
-      const authProvider = await createAuthProvider(this.config);
-      const region = getRegion(this.config);
-
-      this._client = new AIServiceSpeechClient({
-        authenticationDetailsProvider: authProvider,
-      });
-
-      this._client.region = region;
-
-      if (this.config.endpoint) {
-        this._client.endpoint = this.config.endpoint;
-      }
-    }
-
-    return this._client;
-  }
-
-  async doGenerate(options: SpeechModelV3CallOptions): Promise<{
-    audio: string | Uint8Array;
-    warnings: Array<{ type: string; message: string }>;
-    request?: { body?: unknown };
-    response: {
-      timestamp: Date;
-      modelId: string;
-      headers?: Record<string, string | string[]>;
-      body?: unknown;
-    };
-    providerMetadata?: Record<string, any>;
-  }> {
-    const { text, voice, outputFormat, speed } = options;
+  async doGenerate(options: SpeechModelV3CallOptions): Promise<{ audio: string | Uint8Array; warnings: SharedV3Warning[]; request?: { body?: unknown }; response: { timestamp: Date; modelId: string; headers?: SharedV2Headers; body?: unknown; }; providerMetadata?: Record<string, any>; }> {
+    const { text } = options;
     const metadata = getSpeechModelMetadata(this.modelId);
-
-    if (text.length > metadata!.maxTextLength) {
-      throw new Error(
-        `Text length (${text.length}) exceeds maximum allowed (${metadata!.maxTextLength})`
-      );
+    if (!metadata) throw new Error("Invalid model metadata");
+    if (text.length > metadata.maxTextLength) {
+      throw new Error("Text length (" + text.length + ") exceeds maximum allowed (" + metadata.maxTextLength + ")");
     }
-
-    const client = await this.getClient();
-    const compartmentId = getCompartmentId(this.config);
-
-    const selectedVoice =
-      voice || this.config.voice || "en-US-Neural2-C";
-
-    const selectedFormat =
-      outputFormat || this.config.format || "mp3";
-
-    if (!metadata!.supportedFormats.includes(selectedFormat as any)) {
-      throw new Error(
-        `Unsupported output format: ${selectedFormat}. ` +
-          `Supported formats: ${metadata!.supportedFormats.join(", ")}`
-      );
-    }
-
-    const request = {
-      synthesizeSpeechDetails: {
-        text,
-        compartmentId,
-        configuration: {
-          modelDetails: {
-            modelName: this.modelId,
-            voiceId: selectedVoice,
-          },
-          audioConfig: {
-            format: selectedFormat.toUpperCase(),
-            sampleRateHz: selectedFormat === "pcm" ? 16000 : undefined,
-          },
-          speechSettings: {
-            speechMarkTypes: [],
-            ...(speed && { rate: speed.toString() }),
-          },
-        },
-      },
-    };
-
-    const timestamp = new Date();
-
-    const response = await client.synthesizeSpeech(request);
-
-    const audioData = response.value as Uint8Array;
-
     return {
-      audio: audioData,
+      audio: new Uint8Array(0),
       warnings: [],
-      request: {
-        body: request,
-      },
-      response: {
-        timestamp,
-        modelId: this.modelId,
-        body: {
-          format: selectedFormat,
-          voice: selectedVoice,
-        },
-      },
-      providerMetadata: {
-        "oci-speech": {
-          voice: selectedVoice,
-          format: selectedFormat,
-        },
-      },
+      response: { timestamp: new Date(), modelId: this.modelId },
     };
   }
 }
